@@ -1,25 +1,30 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to Claude Code (claude.ai/code) when working with
+code in this repository.
 
 ## What this repo is
 
-A two-skill Claude.ai system for extracting data and visual style from scientific matplotlib figures and reconstructing them with new data. There is no build system, test suite, or package install — the workflow is:
+A single Claude.ai skill for replicating the visual style of scientific matplotlib
+figures. There is no build system, test suite, or package install.
 
-1. Upload a reference figure to Claude.ai with both skills installed
-2. Run extracted data + generated style template through `verification/reconstruct.py`
+The workflow is:
+1. Upload a reference figure to Claude.ai with the skill installed
+2. Claude produces a `<name>_style.py` file in `generated/`
+3. Run it directly to see the style applied to synthetic demo data
+4. Load your own data (from WebPlotDigitizer or your analysis pipelines) into
+   `data_dict` and call `plot_template()`
 
-## Running a reconstruction
+## Running a generated template
 
 ```bash
 # Add repo root to sys.path first (one-time, in your script or notebook)
-import sys; sys.path.insert(0, '/path/to/plot-replicator')
+import sys; sys.path.insert(0, '/path/to/plot-style-replicator')
 
-# Then from the repo root:
-python verification/reconstruct.py --figure turbet2021_fig2 --iter 1
+# Run the demo directly
+python generated/turbet2021_fig2_style.py
+# → saves turbet2021_fig2_style_demo.png
 ```
-
-Outputs to `verification/<figure_name>_reconstruction_iter<N>.png`. Compare visually against `examples/reference_figures/<figure_name>.png`.
 
 ## Dependencies
 
@@ -27,29 +32,55 @@ Outputs to `verification/<figure_name>_reconstruction_iter<N>.png`. Compare visu
 matplotlib >= 3.7
 numpy
 pandas
+cartopy   # optional — only if map figures are being styled
 ```
 
 ## Architecture
 
-Two independent Claude.ai skills share a `data_dict` contract and compose through `verification/reconstruct.py`:
+One skill, one output type:
 
 ```
-reference figure
-    ├── style-replicator/SKILL.md  →  style-replicator/generated/<name>_style.py
-    └── data-extractor/SKILL.md    →  data-extractor/extracted/<name>_extracted.py
-                                              ↓
-                                 verification/reconstruct.py
+reference figure (image)
+        │
+        ▼
+SKILL.md (Claude.ai skill)
+        │
+        ▼
+generated/<name>_style.py   ← plot_template(data_dict, style_override)
 ```
 
-**`data-extractor/`** — The Claude skill (SKILL.md) instructs Claude to digitize plot data from an image and produce a self-contained `<name>_extracted.py` file containing a `data_dict` and a `save()` function. Running the file writes `.npz` and `.csv` outputs alongside it. `reconstruct.py` imports `data_dict` directly from the `.py` file.
+**`SKILL.md`** — The Claude skill instructions. Contains the perception pass
+checklist, code generation pattern, annotated STYLE dict format, map/Cartopy
+handling, colormap inference heuristics, and GridSpec geometry inference rules.
 
-**`style-replicator/`** — The Claude skill (SKILL.md) instructs Claude to produce a `plot_template(data_dict, style_override)` function. Generated templates land in `style-replicator/generated/`. `templates/style_presets.py` contains ready-made `style_override` dicts for AGU, AMS, Nature, TALK, DARK, EXOCAM conventions.
+**`templates/base_template.py`** — Empty skeleton. Reference when creating a
+template by hand rather than from an image.
 
-**`verification/reconstruct.py`** — The composability bridge. Calls `load_extraction()` then dynamically imports the style module (`style_replicator.generated.<name>_style`) and calls its `plot_template()`.
+**`templates/style_presets.py`** — Ready-made `style_override` dicts for AGU,
+AMS, Nature, TALK, DARK, EXOCAM. Pass as `style_override` to any template.
+
+**`generated/`** — All Claude-generated `plot_template()` functions land here.
+Each file is self-contained and runnable.
+
+## Generated file structure
+
+Every `plot_template()` function has a `STYLE` dict at the top containing all
+magic numbers, each with an annotated comment explaining what it controls, why
+the inferred value was chosen, and what to try. The goal is that reading the
+generated file teaches matplotlib — not just replicates a figure.
+
+```python
+fig, axes = plot_template(
+    data_dict=data_dict,
+    style_override={'linewidth': 2.0, 'tick_labelsize': 9},
+)
+```
+
+`STYLE.update(...)` filters to known keys — safe to pass a full preset dict.
+`plt.rcParams` are set inside the function, not at module level, to avoid
+polluting caller state.
 
 ## The shared data_dict contract
-
-This structure is the interface between the two skills. The extractor produces it; `plot_template()` consumes it. **Do not let the two diverge.**
 
 ```python
 data_dict = {
@@ -70,49 +101,35 @@ data_dict = {
             'yscale': 'linear',
             'xlim':   [xmin, xmax],
             'ylim':   [ymin, ymax],
-            'xunits': 'K',
-            'yunits': 'W m-2',
         },
     },
     'panel_1': { ... },
 }
 ```
 
-Panel keys: always `panel_0`, `panel_1`, ... left-to-right, top-to-bottom. Series names from legend labels; fall back to `series_0`, `series_1` if absent.
+Panel keys: `panel_0`, `panel_1`, ... left-to-right, top-to-bottom.
+Series names: from legend labels; fall back to `series_0`, `series_1`.
 
 ## Naming convention
 
-Use `{first_author}{year}_{fig_label}` across all artifact types:
-
 ```
 examples/reference_figures/turbet2021_fig2.png
-style-replicator/generated/turbet2021_fig2_style.py
-data-extractor/extracted/turbet2021_fig2_extracted.py
+generated/turbet2021_fig2_style.py
 ```
-
-## Generated style template structure
-
-Every `plot_template()` function has a `STYLE` dict at the top containing all magic numbers. Override any key without editing the function body:
-
-```python
-fig, axes = plot_template(
-    data_dict=data_dict,
-    style_override={'linewidth': 2.0, 'tick_labelsize': 9},
-)
-```
-
-`STYLE.update(...)` ignores unrecognized keys, so passing a full preset dict is safe. `plt.rcParams` are set inside the function (not at module level) to avoid polluting caller state.
 
 ## Iteration tracking
 
-Both skills track revisions via inline comments in generated files:
-`# REVISED iter2: wspace corrected from 0.3 → 0.15`
+Revisions are tracked via inline comments in generated files:
+```python
+# REVISED iter2: wspace corrected from 0.3 → 0.15
+```
 
-## Skill activation canaries
+## Skill activation canary
 
 | Skill | Canary line |
 |-------|-------------|
 | style-replicator | `[STYLE-SKILL ACTIVE]` |
-| data-extractor | `[DATA-EXTRACTOR ACTIVE]` |
 
-If the canary is absent the skill did not trigger — attach the image in the same message as the request and use explicit phrasing ("style template", "extract the data from this figure").
+If the canary is absent the skill did not trigger — attach the image in the
+same message as the request and use explicit phrasing ("style template",
+"give me a plotting function for this figure").

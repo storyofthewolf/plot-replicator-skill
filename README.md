@@ -1,109 +1,145 @@
-# plot-replicator
+# plot-style-replicator
 
-A two-skill Claude system for extracting data and visual style from scientific
-matplotlib figures, and reconstructing them with your own data.
+A Claude skill for extracting visual style from scientific matplotlib figures
+and generating reusable, **heavily annotated** Python template functions.
 
-## Two composable skills
+## Purpose
+
+After years in IDL, rebuilding a personal plotting style vocabulary in matplotlib
+from scratch is slow. This skill accelerates that by:
+
+1. Reading a reference figure image and inferring its style
+2. Generating a `plot_template()` function that reproduces that style
+3. Annotating every non-obvious matplotlib call with *what it does*, *why this
+   value*, and *what to try* — so the template teaches as you tweak it
+
+The output is not a black-box replicator. It is an **annotated starting point**
+you read, modify, and learn from.
+
+## Workflow
 
 ```
-plot-replicator/
-├── style-replicator/    ← reads figure image → produces plot_template() function
-└── data-extractor/      ← reads figure image → extracts numerical data_dict
+reference figure (image)
+        │
+        ▼
+Claude (style-replicator skill)
+        │
+        ▼
+style-replicator/generated/<name>_style.py
+        │
+        ├── run directly:  python <name>_style.py
+        ├── tweak STYLE dict, re-run, observe effect
+        └── import into your project:
+                from style_replicator.generated.<name>_style import plot_template
+                fig, axes = plot_template(data_dict=my_data)
 ```
 
-Both skills share a `data_dict` contract. Run them on the same reference figure
-and chain the outputs through `verification/reconstruct.py` for full reconstruction:
-
-```
-reference figure
-    ├── style-replicator  →  style-replicator/generated/<name>_style.py
-    └── data-extractor    →  data-extractor/extracted/<name>_extracted.py
-                                          ↓
-                             verification/reconstruct.py
-                                          ↓
-                             reconstructed figure (compare against original)
-```
+**Data comes from WebPlotDigitizer** (or your own analysis pipelines) — not from
+Claude. Digitize your reference figure there, export CSV, load into `data_dict`.
 
 ## Repository structure
 
 ```
-plot-replicator/
-├── style-replicator/
-│   ├── SKILL.md                   # install this skill in Claude.ai
-│   ├── templates/
-│   │   ├── base_template.py       # canonical empty template skeleton
-│   │   └── style_presets.py       # AGU, AMS, Nature, TALK, DARK, EXOCAM presets
-│   └── generated/
-│       └── <name>_style.py        # Claude-generated style templates land here
-├── data-extractor/
-│   ├── SKILL.md                   # install this skill in Claude.ai
-│   ├── extractor_output_template.py  # save/load extracted data_dict
-│   └── extracted/
-│       └── <name>_extracted.py    # Claude-generated extraction scripts land here
-├── verification/
-│   └── reconstruct.py             # composability bridge: data + style → figure
+plot-style-replicator/
+├── SKILL.md                      # install this skill in Claude.ai
+├── templates/
+│   ├── base_template.py          # canonical empty template skeleton
+│   └── style_presets.py          # AGU, AMS, Nature, TALK, DARK, EXOCAM presets
+├── generated/
+│   └── <name>_style.py           # Claude-generated style templates land here
 ├── examples/
-│   ├── reference_figures/         # input images fed to both skills
-│   └── example_outputs/           # rendered reconstructions for visual comparison
+│   ├── reference_figures/        # input images fed to the skill
+│   └── example_outputs/          # rendered demo outputs for visual reference
 ├── .gitignore
 └── README.md
 ```
 
 ## Installation
 
-**Install both skills in Claude.ai:**
-- Settings → Claude Skills → Install from file → `style-replicator/SKILL.md`
-- Settings → Claude Skills → Install from file → `data-extractor/SKILL.md`
+Install the skill in Claude.ai:
+- Settings → Claude Skills → Install from file → `SKILL.md`
 
-**Add repo root to Python path:**
+Add repo root to Python path (one-time, in your script or notebook):
 ```python
 import sys
-sys.path.insert(0, '/path/to/plot-replicator')
+sys.path.insert(0, '/path/to/plot-style-replicator')
 ```
 
-## Workflows
+## Usage
 
-### Style template only
+### Getting a style template
 
 Upload a reference figure to Claude and ask:
 > *"Give me a style template for this figure."*
 
-Claude responds with `[STYLE-SKILL ACTIVE]` and generates a `plot_template()` function.
-Save it to `style-replicator/generated/<figure_name>_style.py`.
+Claude responds with `[STYLE-SKILL ACTIVE]` and produces a `<name>_style.py` file.
+Save it to `generated/`.
+
+### Running the demo
+
+```bash
+python generated/myplot_style.py
+# → renders myplot_style_demo.png with synthetic data
+# → prints: "Tweak STYLE dict values and re-run to explore the parameter space."
+```
+
+### Using in your own scripts
 
 ```python
-from style_replicator.generated.my_figure_style import plot_template
+from style_replicator.generated.myplot_style import plot_template
+import numpy as np
 
+# Load your data (e.g. from WebPlotDigitizer CSV)
+import pandas as pd
+df = pd.read_csv('mydata.csv')
+
+data_dict = {
+    'panel_0': {
+        'series': {
+            'my_series': {
+                'x': df['x'].values,
+                'y': df['y'].values,
+            },
+        },
+        'meta': {
+            'xlabel': 'Temperature [K]',
+            'ylabel': 'Flux [W m⁻²]',
+            'xlim': [200, 320],
+            'ylim': [0, 500],
+            'xscale': 'linear',
+            'yscale': 'linear',
+        },
+    },
+}
+
+fig, axes = plot_template(data_dict=data_dict)
+fig.savefig('my_figure.pdf', dpi=300, bbox_inches='tight')
+```
+
+### Overriding style parameters
+
+```python
 fig, axes = plot_template(
-    data_dict={'panel_0': {'series': {'data': {'x': x, 'y': y}}}},
-    style_override={'linewidth': 2.0},
+    data_dict=data_dict,
+    style_override={
+        'linewidth': 2.0,
+        'font_family': 'serif',
+        'tick_direction': 'out',
+    },
 )
 ```
 
-### Data extraction only
+### Using a preset
 
-Upload a reference figure to Claude and ask:
-> *"Extract the data from this figure."*
-
-Claude responds with `[DATA-EXTRACTOR ACTIVE]` and produces a `data_dict` with
-confidence ratings per series. Save via `data-extractor/extractor_output_template.py`.
-
-### Full reconstruction (both skills)
-
-Run both skills on the same reference figure, then:
-
-```bash
-python verification/reconstruct.py --figure turbet2021_fig2 --iter 1
+```python
+from style_replicator.templates.style_presets import AGU_DOUBLE
+fig, axes = plot_template(data_dict=data_dict, style_override=AGU_DOUBLE)
 ```
 
-This imports `data_dict` from the extracted `.py` file, imports the style template, renders the figure,
-and saves to `verification/turbet2021_fig2_reconstruction_iter1.png`.
-Compare visually against `examples/reference_figures/turbet2021_fig2.png`.
+## The data_dict contract
 
-## The shared data_dict contract
-
-Both skills speak this format. The extractor produces it; the style template
-consumes it. The structure must never diverge between the two skills.
+`plot_template()` expects this structure. Populate it from your own data pipelines
+or WebPlotDigitizer CSV exports.
 
 ```python
 data_dict = {
@@ -120,12 +156,10 @@ data_dict = {
             'xlabel': 'X label [units]',
             'ylabel': 'Y label [units]',
             'title':  '',
-            'xscale': 'linear',            # or 'log', 'symlog'
+            'xscale': 'linear',   # or 'log', 'symlog'
             'yscale': 'linear',
             'xlim':   [xmin, xmax],
             'ylim':   [ymin, ymax],
-            'xunits': 'K',
-            'yunits': 'W m-2',
         },
     },
     'panel_1': { ... },
@@ -134,19 +168,6 @@ data_dict = {
 
 Panel keys: always `panel_0`, `panel_1`, ... left-to-right, top-to-bottom.
 Series names: from legend labels; fall back to `series_0`, `series_1` if absent.
-
-## style_override
-
-Every style parameter lives in a `STYLE` dict at the top of each generated
-template — analogous to a Fortran namelist where you specify only what you
-want to change and everything else keeps its default:
-
-```python
-fig, axes = plot_template(
-    data_dict=data_dict,
-    style_override={'linewidth': 2.0, 'tick_labelsize': 9},
-)
-```
 
 ## Style presets
 
@@ -160,51 +181,49 @@ fig, axes = plot_template(
 | `DARK` | Dark background for poster/slides |
 | `EXOCAM` | ExoCAM/ExoRT lab default (customize) |
 
-```python
-from style_replicator.templates.style_presets import AGU_DOUBLE
-fig, axes = plot_template(data_dict=data_dict, style_override=AGU_DOUBLE)
-```
-
 ## Confirming skill activation
 
-Both skills emit a canary line at the start of every response when active:
+Claude emits a canary line at the start of every response when the skill is active:
 
-| Skill | Canary |
-|-------|--------|
-| style-replicator | `[STYLE-SKILL ACTIVE]` |
-| data-extractor | `[DATA-EXTRACTOR ACTIVE]` |
+```
+[STYLE-SKILL ACTIVE]
+```
 
 If the canary is absent the skill did not trigger. Use explicit phrasing
-("style template", "extract the data from this figure") and ensure the
-image is attached in the same message as the request.
+("style template", "give me a plotting function for this figure") and ensure
+the image is attached in the same message as the request.
 
 ## Iteration
 
-Both skills are designed for iterative refinement. After a first pass:
-- Render the output
-- Screenshot it alongside the reference
-- Send both images back to Claude with specific corrections
+After a first pass:
+1. Run the generated script: `python generated/<name>_style.py`
+2. Screenshot the output alongside the reference figure
+3. Send both images back to Claude with specific corrections
 
-Each skill tracks revision history via inline comments:
-`# REVISED iter2: wspace corrected from 0.3 → 0.15`
+Each revision is tracked with inline comments:
+```python
+# REVISED iter2: wspace corrected from 0.3 → 0.15
+```
+
+## Map figures (Cartopy)
+
+The skill supports geographic figures made with Cartopy. When a map panel is
+detected, the generated template includes:
+- Projection detection and `GeoAxes` setup
+- Coastlines, land/ocean fill, and gridline configuration
+- `pcolormesh` / `contourf` with `transform=ccrs.PlateCarree()`
+- Annotated comments explaining every Cartopy call
+
+Cartopy must be installed separately: `conda install -c conda-forge cartopy`
 
 ## Naming convention
 
-Use `{first_author}{year}_{fig_label}` consistently across all three artifact types
-so extractions, style templates, and reference figures are unambiguously linked:
+Use `{first_author}{year}_{fig_label}` consistently:
 
 ```
 examples/reference_figures/turbet2021_fig2.png
-style-replicator/generated/turbet2021_fig2_style.py
-data-extractor/extracted/turbet2021_fig2_extracted.py
+generated/turbet2021_fig2_style.py
 ```
-
-## Precision note
-
-Data extraction from rasterized images is approximate — typically ±1–3% of axis
-range. The data-extractor skill always reports a per-series confidence rating
-(high / medium / low) and a precision estimate. Never treat extracted values as
-ground truth without visual verification via the reconstruction workflow.
 
 ## Dependencies
 
@@ -212,4 +231,5 @@ ground truth without visual verification via the reconstruction workflow.
 matplotlib >= 3.7
 numpy
 pandas
+cartopy   # optional — only needed for map figures
 ```
