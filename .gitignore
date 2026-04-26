@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Large figure files
+*.pdf
+
+*~
+
+# --- Generated artifacts (Claude output — commit selectively) ---
+
+# Extracted data: binary/CSV outputs from data-extractor skill
+data-extractor/extracted/*.npz
+data-extractor/extracted/*.csv
+
+# Claude-generated extraction scripts
+data-extractor/extracted/*.py
+!data-extractor/extracted/temp_profile_extracted.py
+!data-extractor/extracted/README.md
+
+# Reference Figs and Verification Figs
+examples/reference_figures/*.png
+examples/example_outputs/*.png
+!examples/reference_figures/temp_profile.png
+!examples/example_outputs/temp_profile_reconstruction_iter2.png
+
+
+# Claude-generated style templates
+style-replicator/generated/*.py
+!style-replicator/generated/temp_profile_style.py
+!style-replicator/generated/README.md
+
+# Reconstruction output PNGs in verification/
+verification/*.png
